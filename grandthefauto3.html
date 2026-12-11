@@ -1,0 +1,362 @@
+<!-- This is an Ultimate game stash file --><!-- for regular updating go to https://docs.google.com/document/d/1_FmH3BlSBQI7FGgAQL59-ZPe8eCxs35wel6JUyVaG8Q/edit?usp=sharing --><!DOCTYPE html><html lang="en"><head>
+    
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GTA III</title>
+<style>
+  body {
+    margin: 0;
+    background: #000;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    height: 100vh;
+    overflow: hidden;
+  }
+  canvas.emscripten {
+    display: block;
+    width: min(100vw, calc(100vh * 16 / 9));
+    height: min(100vh, calc(100vw * 9 / 16));
+    image-rendering: auto;
+  }
+  #loadbox {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: min(420px, 86vw);
+    color: #fff;
+    font: 14px monospace;
+    text-align: center;
+  }
+  #loadbox.hide { display: none; }
+  #loadtitle { font-size: 20px; font-weight: bold; margin-bottom: 14px; letter-spacing: 1px; }
+  #loadbar { height: 10px; border: 1px solid #666; border-radius: 6px; overflow: hidden; background: #111; }
+  #loadfill { height: 100%; width: 0; background: linear-gradient(90deg, #f5a623, #ffd34d); transition: width .3s; }
+  #loading { margin-top: 10px; min-height: 18px; }
+  #loadhint { margin-top: 8px; font-size: 12px; color: #999; }
+</style>
+</head>
+<body>
+<div id="loadbox">
+  <div id="loadtitle">GTA III</div>
+  <div id="loadbar"><div id="loadfill"></div></div>
+  <div id="loading">Loading...</div>
+  <div id="loadhint">First load downloads about 733 MB of game data, it can take a few minutes. Please keep this tab open.</div>
+</div>
+<script>
+  window.addEventListener('unhandledrejection', function(e) {
+    if (e.reason && e.reason.name && e.reason.name.indexOf('DocumentError') !== -1) {
+      e.preventDefault();
+      return;
+    }
+    document.getElementById('loading').textContent = 'ERR: ' + (e.reason && e.reason.message ? e.reason.message : e.reason);
+  });
+  (function() {
+    var _rpl = Element.prototype.requestPointerLock;
+    if (_rpl) Element.prototype.requestPointerLock = function() {
+      try { var p = _rpl.call(this); if (p && p.catch) p.catch(function(){}); return p; }
+      catch(e) {}
+    };
+  })();
+</script>
+<script>
+  (function() {
+    var ORIG_FETCH = window.fetch;
+    window.fetch = function(url, opts) {
+      if (typeof url === 'string' && /re3\.data$/i.test(url) && !/\.(chunk|part)/.test(url)) {
+        return loadDataParts();
+      }
+      return ORIG_FETCH.call(this, url, opts);
+    };
+    // re3.data = re3.chunk.0..38 (20 MB each). Download 4 at a time (with retry),
+    // stream them to the engine in order and show real progress meanwhile.
+    var CHUNK_COUNT = 39, TOTAL = 768521611, PARALLEL = 4, MB = 1048576, CHUNK = 19922944;
+    // 2026-10-27: players (Chromebooks) got "Page unresponsive / Wait or Exit"
+    // and endless loading. The fetch() path below makes re3.js keep every
+    // piece AND then copy them into one more 733 MB array (~1.5 GB peak).
+    // Now each chunk is written straight into ONE preallocated buffer and
+    // handed to the engine through Module.getPreloadedPackage, so re3.js is
+    // only started once the data is complete -- no second copy at all.
+    function preloadIntoOneBuffer() {
+      var all;
+      try { all = new Uint8Array(TOTAL); } catch (e) { return null; }
+      var loaded = 0, t0 = Date.now(), next = 0, done = 0;
+      function onBytes(n) {
+        loaded += n;
+        var sec = (Date.now() - t0) / 1000, speed = sec > 1 ? loaded / sec : 0;
+        var eta = speed ? Math.round((TOTAL - loaded) / speed) : 0;
+        showProgress(loaded / TOTAL, 'Downloading game data... ' + Math.floor(loaded / TOTAL * 100) + '%  (' +
+          Math.round(loaded / MB) + ' / ' + Math.round(TOTAL / MB) + ' MB)' +
+          (speed ? '\n' + (speed / MB).toFixed(1) + ' MB/s, about ' + (eta >= 60 ? Math.ceil(eta / 60) + ' min' : eta + ' s') + ' left' : ''));
+      }
+      function oneChunk(k) {
+        var tries = 0;
+        function attempt() {
+          var got = 0, base = k * CHUNK;
+          return ORIG_FETCH.call(window, 're3.chunk.' + k).then(function(r) {
+            if (!r.ok) throw new Error('re3.chunk.' + k + ': HTTP ' + r.status);
+            var reader = r.body.getReader();
+            function pump() {
+              return reader.read().then(function(x) {
+                if (x.done) return;
+                all.set(x.value, base + got);
+                got += x.value.length;
+                onBytes(x.value.length);
+                return pump();
+              });
+            }
+            return pump();
+          }).catch(function(e) {
+            onBytes(-got);
+            if (++tries >= 4) throw e;
+            return new Promise(function(res) { setTimeout(res, 1500 * tries); }).then(attempt);
+          });
+        }
+        return attempt();
+      }
+      return new Promise(function(resolve, reject) {
+        function worker() {
+          if (next >= CHUNK_COUNT) return;
+          oneChunk(next++).then(function() {
+            if (++done === CHUNK_COUNT) resolve(all.buffer); else worker();
+          }, reject);
+        }
+        for (var i = 0; i < PARALLEL; i++) worker();
+      });
+    }
+    window.__re3Preload = preloadIntoOneBuffer;
+    function fetchChunk(k, onBytes) {
+      var tries = 0;
+      function attempt() {
+        var got = 0;
+        return ORIG_FETCH.call(window, 're3.chunk.' + k).then(function(r) {
+          if (!r.ok) throw new Error('re3.chunk.' + k + ': HTTP ' + r.status);
+          var reader = r.body.getReader(), parts = [];
+          function pump() {
+            return reader.read().then(function(x) {
+              if (x.done) {
+                var buf = new Uint8Array(got), o = 0;
+                parts.forEach(function(p) { buf.set(p, o); o += p.length; });
+                return buf;
+              }
+              parts.push(x.value);
+              got += x.value.length;
+              onBytes(x.value.length);
+              return pump();
+            });
+          }
+          return pump();
+        }).catch(function(e) {
+          onBytes(-got);
+          if (++tries >= 4) throw e;
+          return new Promise(function(res) { setTimeout(res, 1500 * tries); }).then(attempt);
+        });
+      }
+      return attempt();
+    }
+    function loadDataParts() {
+      var loaded = 0, t0 = Date.now(), next = 0, sent = 0, pending = {};
+      window.__re3Downloading = true;
+      function onBytes(n) {
+        loaded += n;
+        var sec = (Date.now() - t0) / 1000, speed = sec > 1 ? loaded / sec : 0;
+        var eta = speed ? Math.round((TOTAL - loaded) / speed) : 0;
+        showProgress(loaded / TOTAL, 'Downloading game data... ' + Math.floor(loaded / TOTAL * 100) + '%  (' +
+          Math.round(loaded / MB) + ' / ' + Math.round(TOTAL / MB) + ' MB)' +
+          (speed ? '\n' + (speed / MB).toFixed(1) + ' MB/s, about ' + (eta >= 60 ? Math.ceil(eta / 60) + ' min' : eta + ' s') + ' left' : ''));
+      }
+      function launch() {
+        while (next < CHUNK_COUNT && next < sent + PARALLEL) { pending[next] = fetchChunk(next, onBytes); next++; }
+      }
+      var body = new ReadableStream({
+        pull: function(ctrl) {
+          if (sent >= CHUNK_COUNT) { window.__re3Downloading = false; ctrl.close(); return; }
+          launch();
+          return pending[sent].then(function(buf) {
+            delete pending[sent];
+            sent++;
+            ctrl.enqueue(buf);
+            launch();
+          });
+        }
+      });
+      return Promise.resolve(new Response(body, {
+        status: 200,
+        headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': String(TOTAL) }
+      }));
+    }
+    var origGetContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function(type, attrs) {
+      if (type.indexOf('webgl') === 0 || type.indexOf('experimental-webgl') === 0) {
+        attrs = Object.assign({}, attrs || {}, { preserveDrawingBuffer: true });
+      }
+      return origGetContext.call(this, type, attrs);
+    };
+  })();
+
+  Element.prototype.requestFullscreen =
+  Element.prototype.webkitRequestFullscreen = function() {
+    return Promise.reject(new DOMException("blocked"));
+  };
+  document.exitFullscreen =
+  document.webkitExitFullscreen = function() {};
+  Object.defineProperty(document, 'fullscreenElement', {
+    get: function() { return null; }
+  });
+  Object.defineProperty(document, 'webkitFullscreenElement', {
+    get: function() { return null; }
+  });
+  Object.defineProperty(document, 'fullscreenEnabled', {
+    get: function() { return false; }
+  });
+  Object.defineProperty(document, 'webkitFullscreenEnabled', {
+    get: function() { return false; }
+  });
+
+  (function() {
+    var RealAC = window.AudioContext || window.webkitAudioContext;
+    if (!RealAC) return;
+    var contexts = [];
+    function resumeAll() {
+      for (var i = 0; i < contexts.length; i++) {
+        var ctx = contexts[i];
+        if (ctx.state === 'suspended') ctx.resume();
+      }
+    }
+    document.addEventListener('click', resumeAll);
+    document.addEventListener('touchstart', resumeAll);
+    document.addEventListener('keydown', resumeAll);
+    var Wrapper = function(options) {
+      var ctx = new RealAC(options);
+      contexts.push(ctx);
+      if (ctx.state === 'suspended') ctx.resume().catch(function(){});
+      return ctx;
+    };
+    Wrapper.prototype = RealAC.prototype;
+    window.AudioContext = Wrapper;
+    if (window.webkitAudioContext) window.webkitAudioContext = Wrapper;
+  })();
+</script>
+<script>
+  var Module = {
+    preRun: [],
+    postRun: [],
+    canvas: (function() {
+      var canvas = document.getElementById('canvas');
+      if (!canvas) {
+        canvas = document.createElement('canvas');
+        canvas.id = 'canvas';
+        canvas.className = 'emscripten';
+        document.body.appendChild(canvas);
+      }
+      return canvas;
+    })(),
+    setStatus: function(text) {
+      // our downloader shows the data progress; skip the engine's own messages meanwhile
+      if (window.__re3Downloading && text) return;
+      if (!text) { document.getElementById('loadbox').classList.add('hide'); return; }
+      showProgress(null, text);
+    },
+    totalDependencies: 0,
+    monitorRunDependencies: function(left) {
+      this.totalDependencies = Math.max(this.totalDependencies, left);
+      var done = this.totalDependencies - left;
+      if (window.__re3Downloading) return;
+      if (left) showProgress(done / this.totalDependencies, 'Preparing game files... (' + done + '/' + this.totalDependencies + ')');
+      else Module.setStatus('');
+    }
+  };
+  function showProgress(frac, text) {
+    var box = document.getElementById('loadbox');
+    box.classList.remove('hide');
+    if (frac != null) document.getElementById('loadfill').style.width = (Math.min(1, frac) * 100).toFixed(1) + '%';
+    var el = document.getElementById('loading');
+    el.style.whiteSpace = 'pre-line';
+    el.textContent = text;
+  }
+  // 2026-12-09 saves: re3 writes userfiles/GTA3sfN.b (save slots) + /re3.ini (settings) into the in-memory FS, so
+  // every reload lost them (players: "progress doesn't save"). Copy those files to IndexedDB whenever the game closes
+  // them, and put them back into the FS (preRun) before the engine starts.
+  var SAVE_DB = 'gta3-saves', SAVE_RE = /(^|\/)(userfiles\/|re3\.ini$|gta3\.set$|GTA3sf\d+\.b$)/i;
+  function saveDb() {
+    return new Promise(function(res) {
+      try {
+        var rq = indexedDB.open(SAVE_DB, 1);
+        rq.onupgradeneeded = function() { rq.result.createObjectStore('files'); };
+        rq.onsuccess = function() { res(rq.result); };
+        rq.onerror = rq.onblocked = function() { res(null); };
+      } catch (e) { res(null); }
+    });
+  }
+  var savedFiles = saveDb().then(function(db) {
+    if (!db) return [];
+    return new Promise(function(res) {
+      var out = [], tx = db.transaction('files', 'readonly'), cur = tx.objectStore('files').openCursor();
+      cur.onsuccess = function() { var c = cur.result; if (c) { out.push([c.key, c.value]); c.continue(); } };
+      tx.oncomplete = function() { res(out); };
+      tx.onerror = function() { res(out); };
+    });
+  });
+  function saveFileOp(path, data) {
+    saveDb().then(function(db) {
+      if (!db) return;
+      var st = db.transaction('files', 'readwrite').objectStore('files');
+      if (data) st.put(data, path); else st.delete(path);
+    });
+  }
+  function absPath(p) {
+    p = String(p);
+    return p.charAt(0) === '/' ? p : FS.cwd().replace(/\/$/, '') + '/' + p;
+  }
+  Module.preRun.push(function() {
+    (window.__gta3Saves || []).forEach(function(f) {
+      try {
+        var dir = f[0].replace(/\/[^\/]*$/, '');
+        if (dir) FS.mkdirTree(dir);
+        FS.writeFile(f[0], f[1]);
+      } catch (e) { console.warn('save restore failed', f[0], e); }
+    });
+    window.__gta3Saves = null;
+    var close = FS.close, unlink = FS.unlink;
+    FS.close = function(stream) {
+      var r = close.apply(this, arguments);
+      try {
+        if (stream && stream.path && (stream.flags & 3) && SAVE_RE.test(stream.path)) saveFileOp(stream.path, FS.readFile(stream.path));
+      } catch (e) {}
+      return r;
+    };
+    FS.unlink = function(path) {
+      var r = unlink.apply(this, arguments);
+      try { if (SAVE_RE.test(String(path))) saveFileOp(absPath(path), null); } catch (e) {}
+      return r;
+    };
+  });
+  Module.setStatus('Loading...');
+  (function() {
+    function startEngine() {
+      savedFiles.then(function(files) {
+        window.__gta3Saves = files;
+        var s = document.createElement('script');
+        s.src = 're3.js';
+        document.body.appendChild(s);
+      });
+    }
+    var p = window.__re3Preload();
+    if (!p) { startEngine(); return; }   // could not reserve 733 MB at once -> old streamed path
+    window.__re3Downloading = true;
+    p.then(function(buf) {
+      window.__re3Downloading = false;
+      Module.getPreloadedPackage = function(name) {
+        if (!/re3\.data$/i.test(name) || !buf) return null;
+        var b = buf; buf = null;   // hand it over once; the engine keeps it as its file data
+        return b;
+      };
+      startEngine();
+    }, function(e) {
+      showProgress(null, 'Download failed: ' + (e && e.message ? e.message : e) + '\nCheck your connection and press Ctrl+F5 to try again.');
+    });
+  })();
+</script>
+
+</body></html>
